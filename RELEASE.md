@@ -77,6 +77,8 @@ The tap repository is `https://github.com/syncroot/homebrew-9x`. Its formula
 installs the same archive and verifies the checksum before extraction. Test:
 
 ```sh
+brew tap syncroot/9x
+brew trust --formula syncroot/9x/nine-x
 brew install syncroot/9x/9x
 brew test syncroot/9x/9x
 9x version

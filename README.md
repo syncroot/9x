@@ -34,11 +34,14 @@ End users do not need Xcode or the Command Line Tools.
 Homebrew is the recommended installation method:
 
 ```sh
+brew tap syncroot/9x
+brew trust --formula syncroot/9x/nine-x
 brew install syncroot/9x/9x
 9x add "Microsoft PowerPoint"
 9x on
 ```
 
+The trust command applies only to the `nine-x` formula, not the entire tap.
 Homebrew downloads the release and verifies its SHA-256 checksum. Before an
 upgrade or removal, stop the helper:
 
