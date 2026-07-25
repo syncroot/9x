@@ -1,0 +1,58 @@
+#compdef 9x
+# SPDX-License-Identifier: Apache-2.0
+
+_9x() {
+    local -a commands applications application_paths
+    local application_path
+
+    if (( CURRENT == 2 )); then
+        commands=(
+            'add:Add an application'
+            'remove:Remove an application'
+            'list:Show allowlisted applications'
+            'on:Enable close-to-quit'
+            'off:Disable close-to-quit'
+            'status:Show service status'
+            'logs:Show recent unified log entries'
+            'doctor:Run local health checks'
+            'version:Show the installed version'
+            'uninstall:Remove 9x'
+            'help:Show usage'
+        )
+        _describe -t commands '9x command' commands
+        return
+    fi
+
+    case "${words[2]}" in
+        add|remove|rm)
+            (( CURRENT == 3 )) || return
+
+            if [[ "${words[CURRENT]}" == */* ]]; then
+                _files -g '*.app(-/)'
+                return
+            fi
+
+            application_paths=(
+                ~/Applications/*.app(N)
+                /Applications/*.app(N)
+                /Applications/*/*.app(N)
+                /System/Applications/*.app(N)
+                /System/Applications/Utilities/*.app(N)
+                /System/Library/CoreServices/*.app(N)
+                /System/Volumes/Preboot/Cryptexes/App/System/Applications/*.app(N)
+            )
+            for application_path in "${application_paths[@]}"; do
+                applications+=("${${application_path:t}:r}")
+            done
+            applications=("${(@ou)applications}")
+            compadd -M 'm:{a-zA-Z}={A-Za-z}' -a applications
+            _files -g '*.app(-/)'
+            ;;
+
+        uninstall)
+            _arguments '--purge[also remove the allowlist and local settings]'
+            ;;
+    esac
+}
+
+_9x "$@"

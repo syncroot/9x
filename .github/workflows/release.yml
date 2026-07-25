@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate tag and build release
+        id: package
+        shell: zsh
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          version="$(<VERSION)"
+          if [[ "${GITHUB_REF_NAME}" != "v${version}" ]]; then
+            print -u2 "Tag ${GITHUB_REF_NAME} does not match VERSION ${version}"
+            exit 65
+          fi
+          if [[ "$(git cat-file -t "${GITHUB_REF_NAME}")" != "tag" ]]; then
+            print -u2 "Release tags must be annotated"
+            exit 65
+          fi
+          if ! git merge-base --is-ancestor \
+            HEAD "refs/remotes/origin/${DEFAULT_BRANCH}"
+          then
+            print -u2 "Release commit is not on the default branch"
+            exit 65
+          fi
+          make github-release
+          archive="${GITHUB_WORKSPACE}/build/distribution/9x-${version}-unsigned.zip"
+          checksum="${archive}.sha256"
+          [[ -f "${archive}" && -f "${checksum}" ]]
+          print -r -- "version=${version}" >> "${GITHUB_OUTPUT}"
+          print -r -- "archive=${archive}" >> "${GITHUB_OUTPUT}"
+          print -r -- "checksum=${checksum}" >> "${GITHUB_OUTPUT}"
+
+      - name: Attest release provenance
+        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4
+        with:
+          subject-checksums: ${{ steps.package.outputs.checksum }}
+
+      - name: Publish GitHub Release
+        shell: zsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          CHECKSUM: ${{ steps.package.outputs.checksum }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes="Unsigned and not notarized by Apple. Verify the attached SHA-256 checksum and GitHub artifact attestation before installing. See UNSIGNED.md in the archive for the safe macOS approval steps."
+          gh release create "${GITHUB_REF_NAME}" \
+            "${ARCHIVE}" \
+            "${CHECKSUM}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag \
+            --generate-notes \
+            --notes "${notes}" \
+            --title "9x ${VERSION} (unsigned)"

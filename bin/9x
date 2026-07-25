@@ -1,0 +1,428 @@
+#!/bin/zsh
+# SPDX-License-Identifier: Apache-2.0
+
+emulate -LR zsh
+set -euo pipefail
+umask 077
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+
+readonly nine_x_version="0.1.0"
+readonly label="local.9x.helper"
+readonly script_path="${0:A}"
+readonly install_prefix="${script_path:h:h}"
+readonly uninstall_script="${install_prefix}/share/9x/uninstall.sh"
+readonly homebrew_receipt="${install_prefix}/INSTALL_RECEIPT.json"
+helper_binary="${install_prefix}/libexec/9x-helper"
+if [[ -f "${homebrew_receipt}" ]]; then
+    formula_root="${install_prefix:h}"
+    cellar_root="${formula_root:h}"
+    homebrew_root="${cellar_root:h}"
+    homebrew_helper="${homebrew_root}/opt/${formula_root:t}/libexec/9x-helper"
+    if [[ -x "${homebrew_helper}" ]]; then
+        helper_binary="${homebrew_helper}"
+    fi
+fi
+readonly helper_binary
+user_home="${HOME}"
+if [[ "${NINEX_TEST_MODE:-0}" == "1" &&
+      -n "${NINEX_TEST_HOME:-}" ]]
+then
+    user_home="${NINEX_TEST_HOME:A}"
+fi
+readonly user_home
+readonly config_dir="${user_home}/Library/Application Support/9x"
+readonly config_file="${config_dir}/apps.txt"
+readonly lock_dir="${config_dir}/config.lock"
+readonly launch_agent="${user_home}/Library/LaunchAgents/${label}.plist"
+readonly launch_domain="gui/${UID}"
+
+usage() {
+    print "Usage:"
+    print "  9x add <App name | bundle ID | /path/App.app>"
+    print "  9x remove <App name | bundle ID | /path/App.app>"
+    print "  9x list"
+    print "  9x on"
+    print "  9x off"
+    print "  9x status"
+    print "  9x logs"
+    print "  9x doctor"
+    print "  9x version"
+    print "  9x uninstall [--purge]"
+    print ""
+    print "Examples:"
+    print "  9x add Safari"
+    print "  9x add 'Microsoft PowerPoint'"
+    print "  9x add /Applications/Firefox.app"
+    print "  9x off"
+}
+
+fail() {
+    print -u2 "9x: $1"
+    return "${2:-1}"
+}
+
+require_helper() {
+    [[ -x "${helper_binary}" ]] ||
+        fail "helper is missing; reinstall 9x" 69
+}
+
+ensure_config() {
+    /bin/mkdir -p "${config_dir}" "${launch_agent:h}"
+    /bin/chmod 700 "${config_dir}"
+    if [[ ! -e "${config_file}" ]]; then
+        /usr/bin/touch "${config_file}"
+    fi
+    [[ -f "${config_file}" && ! -L "${config_file}" ]] ||
+        fail "allowlist must be a regular file" 78
+    /bin/chmod 600 "${config_file}"
+}
+
+acquire_config_lock() {
+    local attempt=0
+    while ! /bin/mkdir "${lock_dir}" 2>/dev/null; do
+        (( attempt += 1 ))
+        if (( attempt >= 40 )); then
+            fail "allowlist is busy; try again" 75
+            return
+        fi
+        /bin/sleep 0.05
+    done
+}
+
+release_config_lock() {
+    /bin/rmdir "${lock_dir}" 2>/dev/null || true
+}
+
+is_valid_bundle_id() {
+    local bundle_id="$1"
+    [[
+        ${#bundle_id} -ge 3 &&
+        ${#bundle_id} -le 255 &&
+        "${bundle_id}" == *.* &&
+        "${bundle_id}" != *..* &&
+        "${bundle_id}" =~ '^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$'
+    ]]
+}
+
+is_blocked_bundle_id() {
+    case "${1:l}" in
+        com.apple.controlcenter|com.apple.dock|com.apple.finder|com.apple.loginwindow|com.apple.systempreferences|com.apple.systemuiserver|com.apple.windowmanager)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+resolve_bundle_id() {
+    local target="$1"
+    local resolved=""
+
+    require_helper
+    if resolved="$("${helper_binary}" resolve-app "${target}" 2>/dev/null)"; then
+        :
+    elif is_valid_bundle_id "${target}"; then
+        resolved="${target}"
+    else
+        fail "could not find a valid application for: ${target}" 66
+        return
+    fi
+
+    is_valid_bundle_id "${resolved}" ||
+        fail "application returned an invalid bundle ID" 78
+    is_blocked_bundle_id "${resolved}" &&
+        fail "${resolved} is a protected macOS component" 77
+    print -r -- "${resolved}"
+}
+
+is_loaded() {
+    if [[ "${NINEX_TEST_MODE:-0}" == "1" ]]; then
+        return 1
+    fi
+    /bin/launchctl print "${launch_domain}/${label}" >/dev/null 2>&1
+}
+
+write_launch_agent() {
+    local temporary_plist
+    temporary_plist="$(/usr/bin/mktemp "${launch_agent}.XXXXXX")"
+
+    /usr/bin/plutil -create xml1 "${temporary_plist}"
+    /usr/bin/plutil -insert Label -string "${label}" "${temporary_plist}"
+    /usr/bin/plutil -insert ProgramArguments -array "${temporary_plist}"
+    /usr/bin/plutil -insert ProgramArguments.0 -string \
+        "${helper_binary}" "${temporary_plist}"
+    /usr/bin/plutil -insert ProgramArguments.1 -string \
+        "run" "${temporary_plist}"
+    /usr/bin/plutil -insert ProgramArguments.2 -string \
+        "${config_file}" "${temporary_plist}"
+    /usr/bin/plutil -insert RunAtLoad -bool true "${temporary_plist}"
+    /usr/bin/plutil -insert KeepAlive -bool true "${temporary_plist}"
+    /usr/bin/plutil -insert ProcessType -string \
+        "Interactive" "${temporary_plist}"
+    /usr/bin/plutil -insert LimitLoadToSessionType -string \
+        "Aqua" "${temporary_plist}"
+    /usr/bin/plutil -insert ThrottleInterval -integer 5 "${temporary_plist}"
+    /usr/bin/plutil -lint "${temporary_plist}" >/dev/null
+    /bin/chmod 600 "${temporary_plist}"
+    /bin/mv -f "${temporary_plist}" "${launch_agent}"
+}
+
+restart_if_loaded() {
+    if is_loaded; then
+        /bin/launchctl kickstart -k "${launch_domain}/${label}"
+    fi
+}
+
+command_add() {
+    ensure_config
+    local bundle_id
+    local existing
+    local temporary_config
+    bundle_id="$(resolve_bundle_id "$1")"
+
+    while IFS= read -r existing || [[ -n "${existing}" ]]; do
+        if [[ "${existing:l}" == "${bundle_id:l}" ]]; then
+            print "Already allowlisted: ${existing}"
+            return
+        fi
+    done < "${config_file}"
+
+    acquire_config_lock
+    trap release_config_lock EXIT INT TERM HUP
+    temporary_config="$(/usr/bin/mktemp "${config_file}.XXXXXX")"
+    /bin/cp "${config_file}" "${temporary_config}"
+    print -r -- "${bundle_id}" >> "${temporary_config}"
+    "${helper_binary}" validate-config "${temporary_config}"
+    /bin/chmod 600 "${temporary_config}"
+    /bin/mv -f "${temporary_config}" "${config_file}"
+    release_config_lock
+    trap - EXIT INT TERM HUP
+
+    print "Allowlisted: ${bundle_id}"
+    restart_if_loaded
+}
+
+command_remove() {
+    ensure_config
+    local bundle_id
+    local line
+    local temporary_config
+    bundle_id="$(resolve_bundle_id "$1")"
+
+    acquire_config_lock
+    trap release_config_lock EXIT INT TERM HUP
+    temporary_config="$(/usr/bin/mktemp "${config_file}.XXXXXX")"
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        if [[ "${line:l}" != "${bundle_id:l}" ]]; then
+            print -r -- "${line}" >> "${temporary_config}"
+        fi
+    done < "${config_file}"
+    "${helper_binary}" validate-config "${temporary_config}"
+    /bin/chmod 600 "${temporary_config}"
+    /bin/mv -f "${temporary_config}" "${config_file}"
+    release_config_lock
+    trap - EXIT INT TERM HUP
+
+    print "Removed: ${bundle_id}"
+    restart_if_loaded
+}
+
+command_list() {
+    ensure_config
+    local line
+    local count=0
+
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        [[ -z "${line}" || "${line}" == \#* ]] && continue
+        if (( count == 0 )); then
+            print "Allowlisted bundle IDs:"
+        fi
+        print "  ${line}"
+        (( count += 1 ))
+    done < "${config_file}"
+
+    if (( count == 0 )); then
+        print "No apps allowlisted."
+    fi
+}
+
+command_on() {
+    ensure_config
+    require_helper
+    "${helper_binary}" validate-config "${config_file}"
+    write_launch_agent
+
+    if [[ "${NINEX_TEST_MODE:-0}" == "1" ]]; then
+        print "9x test mode: launch agent written but not loaded."
+        return
+    fi
+
+    if is_loaded; then
+        /bin/launchctl bootout \
+            "${launch_domain}/${label}" >/dev/null
+    fi
+    /bin/launchctl bootstrap "${launch_domain}" "${launch_agent}"
+    print "9x is on."
+    print "Special permissions: none required"
+}
+
+command_off() {
+    if is_loaded; then
+        /bin/launchctl bootout "${launch_domain}/${label}"
+        print "9x is off. Normal macOS close behavior is restored."
+    else
+        print "9x is already off."
+    fi
+}
+
+command_status() {
+    ensure_config
+    if is_loaded; then
+        print "Status: on"
+    else
+        print "Status: off"
+    fi
+    print "Version: ${nine_x_version}"
+    print "Special permissions: none required"
+    command_list
+}
+
+command_logs() {
+    /usr/bin/log show \
+        --last 1h \
+        --style compact \
+        --info \
+        --predicate 'subsystem == "app.9x.helper"' 2>/dev/null ||
+        fail "could not read the macOS unified log"
+}
+
+command_doctor() {
+    local failures=0
+    local helper_version=""
+
+    print "9x doctor"
+    if [[ -x "${helper_binary}" ]]; then
+        print "  helper: present"
+    else
+        print "  helper: missing"
+        (( failures += 1 ))
+    fi
+
+    if [[ -x "${helper_binary}" ]]; then
+        helper_version="$("${helper_binary}" version 2>/dev/null || true)"
+        if [[ "${helper_version}" == "${nine_x_version}" ]]; then
+            print "  version match: yes"
+        else
+            print "  version match: no"
+            (( failures += 1 ))
+        fi
+    fi
+
+    ensure_config
+    if [[ -x "${helper_binary}" ]] &&
+        "${helper_binary}" validate-config "${config_file}"
+    then
+        print "  allowlist: valid"
+    else
+        print "  allowlist: invalid"
+        (( failures += 1 ))
+    fi
+
+    if [[ "$(/usr/bin/stat -f '%Lp' "${config_file}")" == "600" ]]; then
+        print "  allowlist permissions: 600"
+    else
+        print "  allowlist permissions: incorrect"
+        (( failures += 1 ))
+    fi
+
+    if is_loaded; then
+        print "  service: running"
+    else
+        print "  service: stopped"
+    fi
+
+    print "  network access: not implemented"
+    print "  special permissions: not required"
+
+    if (( failures > 0 )); then
+        fail "doctor found ${failures} problem(s)" 1
+    fi
+    print "Doctor result: pass"
+}
+
+command_uninstall() {
+    if [[ -f "${homebrew_receipt}" ]]; then
+        print -u2 "9x is managed by Homebrew."
+        print -u2 "Run these commands:"
+        print -u2 "  9x off"
+        print -u2 "  brew uninstall syncroot/9x/9x"
+        if [[ "${1:-}" == "--purge" ]]; then
+            print -u2 "Homebrew removal preserves the allowlist."
+            print -u2 "Remove this directory manually to purge settings:"
+            print -u2 "  ${config_dir}"
+        fi
+        return 64
+    fi
+    [[ -x "${uninstall_script}" ]] ||
+        fail "uninstaller is missing; reinstall 9x" 69
+    exec "${uninstall_script}" "$@"
+}
+
+if [[ $# -lt 1 ]]; then
+    usage
+    exit 64
+fi
+
+case "$1" in
+    add)
+        [[ $# -eq 2 ]] || { usage; exit 64; }
+        command_add "$2"
+        ;;
+    remove|rm)
+        [[ $# -eq 2 ]] || { usage; exit 64; }
+        command_remove "$2"
+        ;;
+    list)
+        [[ $# -eq 1 ]] || { usage; exit 64; }
+        command_list
+        ;;
+    on|enable)
+        [[ $# -eq 1 ]] || { usage; exit 64; }
+        command_on
+        ;;
+    off|disable)
+        [[ $# -eq 1 ]] || { usage; exit 64; }
+        command_off
+        ;;
+    status)
+        [[ $# -eq 1 ]] || { usage; exit 64; }
+        command_status
+        ;;
+    logs)
+        [[ $# -eq 1 ]] || { usage; exit 64; }
+        command_logs
+        ;;
+    doctor)
+        [[ $# -eq 1 ]] || { usage; exit 64; }
+        command_doctor
+        ;;
+    version|--version)
+        [[ $# -eq 1 ]] || { usage; exit 64; }
+        print "9x ${nine_x_version}"
+        ;;
+    uninstall)
+        shift
+        [[ $# -le 1 ]] || { usage; exit 64; }
+        [[ $# -eq 0 || "$1" == "--purge" ]] ||
+            { usage; exit 64; }
+        command_uninstall "$@"
+        ;;
+    help|-h|--help)
+        usage
+        ;;
+    *)
+        usage
+        exit 64
+        ;;
+esac

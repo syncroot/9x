@@ -1,0 +1,40 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "name": "9x-0.1.0",
+  "documentNamespace": "urn:uuid:8eb17793-4544-498c-a1a0-913a9c854122",
+  "creationInfo": {
+    "created": "2026-07-25T00:00:00Z",
+    "creators": [
+      "Tool: 9x release process"
+    ]
+  },
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-Package-9x",
+      "name": "9x",
+      "versionInfo": "0.1.0",
+      "downloadLocation": "https://github.com/syncroot/9x",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "Copyright 2026 Mohammed",
+      "supplier": "Person: Mohammed",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:generic/9x@0.1.0"
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-9x"
+    }
+  ]
+}
