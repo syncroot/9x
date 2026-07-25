@@ -405,16 +405,40 @@ private func installedApplications() -> [InstalledApplication] {
   }
 }
 
+private func bundleIdentifier(atApplicationPath path: String) -> String? {
+  let applicationURL = URL(fileURLWithPath: path)
+  guard applicationURL.pathExtension.lowercased() == "app" else {
+    return nil
+  }
+
+  let informationURL =
+    applicationURL
+    .appendingPathComponent("Contents")
+    .appendingPathComponent("Info.plist")
+  guard
+    let informationData = try? Data(contentsOf: informationURL),
+    let propertyList = try? PropertyListSerialization.propertyList(
+      from: informationData,
+      options: [],
+      format: nil
+    ),
+    let information = propertyList as? [String: Any],
+    let bundleID = information["CFBundleIdentifier"] as? String,
+    isValidBundleID(bundleID)
+  else {
+    return nil
+  }
+
+  return bundleID
+}
+
 private func resolveBundleIdentifier(_ target: String) -> String? {
   var expandedTarget = NSString(string: target).expandingTildeInPath
   while expandedTarget.count > 1, expandedTarget.hasSuffix("/") {
     expandedTarget.removeLast()
   }
 
-  if expandedTarget.lowercased().hasSuffix(".app"),
-    let bundleID = Bundle(path: expandedTarget)?.bundleIdentifier,
-    isValidBundleID(bundleID)
-  {
+  if let bundleID = bundleIdentifier(atApplicationPath: expandedTarget) {
     return bundleID
   }
 
