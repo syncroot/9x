@@ -331,6 +331,16 @@ private struct InstalledApplication {
   let bundleIdentifier: String
 }
 
+private func application(
+  _ application: InstalledApplication,
+  matches target: String
+) -> Bool {
+  let normalizedTarget = target.lowercased()
+  return application.name.lowercased() == normalizedTarget
+    || application.filename.lowercased() == normalizedTarget
+    || application.bundleIdentifier.lowercased() == normalizedTarget
+}
+
 private func installedApplications() -> [InstalledApplication] {
   let fileManager = FileManager.default
   let searchRoots = [
@@ -408,11 +418,8 @@ private func resolveBundleIdentifier(_ target: String) -> String? {
     return bundleID
   }
 
-  let targetName = target.lowercased()
   return installedApplications().first {
-    $0.name.lowercased() == targetName
-      || $0.filename.lowercased() == targetName
-      || $0.bundleIdentifier.lowercased() == targetName
+    application($0, matches: target)
   }?.bundleIdentifier
 }
 
@@ -432,6 +439,11 @@ private func printUsage() {
 
 private func runSelfTest() -> Bool {
   let testWindow = CGRect(x: 100, y: 200, width: 800, height: 600)
+  let testApplication = InstalledApplication(
+    name: "Microsoft PowerPoint",
+    filename: "Microsoft PowerPoint",
+    bundleIdentifier: "com.microsoft.Powerpoint"
+  )
   return
     isCloseButtonLocation(CGPoint(x: 114, y: 214), in: testWindow)
     && isCloseButtonLocation(CGPoint(x: 126, y: 225), in: testWindow)
@@ -439,6 +451,9 @@ private func runSelfTest() -> Bool {
     && isValidBundleID("com.example.Valid-App")
     && !isValidBundleID("com.example.invalid value")
     && !isValidBundleID("com.example.invalid\nvalue")
+    && application(testApplication, matches: "mIcRoSoFt PoWeRpOiNt")
+    && application(testApplication, matches: "COM.MICROSOFT.POWERPOINT")
+    && !application(testApplication, matches: "Microsoft Word")
 }
 
 @main

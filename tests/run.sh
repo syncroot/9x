@@ -66,11 +66,21 @@ print "COM.APPLE.DOCK" > "${temporary_root}/blocked.txt"
 assert_fails \
     "${helper_binary}" validate-config "${temporary_root}/blocked.txt"
 
-resolved_safari="$(
-    "${helper_binary}" resolve-app "sAfArI"
+synthetic_app="${temporary_root}/Dragged Test.app"
+/bin/mkdir -p "${synthetic_app}/Contents"
+synthetic_plist="${synthetic_app}/Contents/Info.plist"
+/usr/bin/plutil -create xml1 "${synthetic_plist}"
+/usr/bin/plutil -insert CFBundleIdentifier \
+    -string "com.example.DraggedTest" "${synthetic_plist}"
+/usr/bin/plutil -insert CFBundleName \
+    -string "Dragged Test" "${synthetic_plist}"
+/usr/bin/plutil -insert CFBundlePackageType \
+    -string "APPL" "${synthetic_plist}"
+resolved_synthetic_app="$(
+    "${helper_binary}" resolve-app "${synthetic_app}"
 )"
-[[ "${resolved_safari:l}" == "com.apple.safari" ]] ||
-    fail "case-insensitive app resolution failed"
+[[ "${resolved_synthetic_app}" == "com.example.DraggedTest" ]] ||
+    fail "application path resolution failed"
 
 asan_helper="${temporary_root}/9x-helper-asan"
 ASAN_OPTIONS=detect_leaks=0 /usr/bin/xcrun swiftc \
