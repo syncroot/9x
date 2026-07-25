@@ -67,11 +67,17 @@ assert_fails \
     "${helper_binary}" validate-config "${temporary_root}/blocked.txt"
 
 synthetic_app="${temporary_root}/Dragged Test.app"
-/bin/mkdir -p "${synthetic_app}/Contents"
+/bin/mkdir -p \
+    "${synthetic_app}/Contents/MacOS"
 synthetic_plist="${synthetic_app}/Contents/Info.plist"
+/bin/cp \
+    /usr/bin/true \
+    "${synthetic_app}/Contents/MacOS/DraggedTest"
 /usr/bin/plutil -create xml1 "${synthetic_plist}"
 /usr/bin/plutil -insert CFBundleIdentifier \
     -string "com.example.DraggedTest" "${synthetic_plist}"
+/usr/bin/plutil -insert CFBundleExecutable \
+    -string "DraggedTest" "${synthetic_plist}"
 /usr/bin/plutil -insert CFBundleName \
     -string "Dragged Test" "${synthetic_plist}"
 /usr/bin/plutil -insert CFBundlePackageType \
