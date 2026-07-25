@@ -101,7 +101,7 @@ ASAN_OPTIONS=detect_leaks=0 /usr/bin/xcrun swiftc \
     "${project_root}/Sources/NineXHelper/main.swift" \
     -o "${asan_helper}"
 ASAN_OPTIONS=detect_leaks=0 \
-    "${asan_helper}" resolve-app "Microsoft PowerPoint" >/dev/null
+    "${asan_helper}" self-test
 ASAN_OPTIONS=detect_leaks=0 \
     "${asan_helper}" validate-config "${temporary_root}/valid.txt"
 
